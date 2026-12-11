@@ -1,0 +1,12 @@
+.DS_Store
+__pycache__/
+*.pyc
+*.ipa
+*.xcarchive/
+*.mobileprovision
+*.p12
+*.pem
+.env
+build-input/
+bazel-*/
+local-configuration.json

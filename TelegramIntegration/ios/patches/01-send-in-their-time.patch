@@ -1,0 +1,1033 @@
+diff --git a/submodules/DatePickerNode/Sources/DatePickerNode.swift b/submodules/DatePickerNode/Sources/DatePickerNode.swift
+index e58456db..5f9df770 100644
+--- a/submodules/DatePickerNode/Sources/DatePickerNode.swift
++++ b/submodules/DatePickerNode/Sources/DatePickerNode.swift
+@@ -159,7 +159,7 @@ private func generateNavigationArrowImage(color: UIColor, mirror: Bool) -> UIIma
+     })
+ }
+ 
+-private func yearRange(for state: DatePickerNode.State) -> Range<Int> {
++private func yearRange(for state: DatePickerNode.State, calendar: Calendar) -> Range<Int> {
+     let minYear = calendar.component(.year, from: state.minDate)
+     let maxYear = calendar.component(.year, from: state.maxDate)
+     return minYear ..< maxYear + 1
+@@ -168,6 +168,7 @@ private func yearRange(for state: DatePickerNode.State) -> Range<Int> {
+ public final class DatePickerNode: ASDisplayNode {
+     class MonthNode: ASDisplayNode {
+         let month: Date
++        private let calendar: Calendar
+         
+         var theme: DatePickerTheme {
+             didSet {
+@@ -191,7 +192,8 @@ public final class DatePickerNode: ASDisplayNode {
+         private let startWeekday: Int
+         private let numberOfDays: Int
+         
+-        init(theme: DatePickerTheme, month: Date, minimumDate: Date?, maximumDate: Date?, date: Date?) {
++        init(theme: DatePickerTheme, month: Date, minimumDate: Date?, maximumDate: Date?, date: Date?, calendar: Calendar) {
++            self.calendar = calendar
+             self.theme = theme
+             self.month = month
+             self.minimumDate = minimumDate
+@@ -270,7 +272,7 @@ public final class DatePickerNode: ASDisplayNode {
+                     let date = calendar.date(from: components)!
+                     
+                     if let minimumDate = self.minimumDate {
+-                        if date < minimumDate {
++                        if calendar.startOfDay(for: date) < calendar.startOfDay(for: minimumDate) {
+                             isAvailableDate = false
+                         }
+                     }
+@@ -280,7 +282,7 @@ public final class DatePickerNode: ASDisplayNode {
+                         }
+                     }
+                     let isToday = calendar.isDateInToday(date)
+-                    let isSelected = self.date.flatMap { calendar.isDate(date, equalTo: $0, toGranularity: .day) } ?? false
++                    let isSelected = self.date.flatMap { self.calendar.isDate(date, equalTo: $0, toGranularity: .day) } ?? false
+                     
+                     let color: UIColor
+                     if isSelected {
+@@ -331,6 +333,7 @@ public final class DatePickerNode: ASDisplayNode {
+     }
+     
+     private var state: State
++    private let pickerCalendar: Calendar
+     
+     private var theme: DatePickerTheme
+     private let strings: PresentationStrings
+@@ -426,7 +429,7 @@ public final class DatePickerNode: ASDisplayNode {
+                 return
+             }
+             
+-            let updatedState = State(minDate: self.state.minDate, maxDate: self.state.maxDate, date: newValue, displayingMonthSelection: self.state.displayingMonthSelection, displayingDateSelection: self.state.displayingDateSelection, displayingTimeSelection: self.state.displayingTimeSelection, selectedMonth: newValue.flatMap { monthForDate($0) } ?? self.state.selectedMonth)
++            let updatedState = State(minDate: self.state.minDate, maxDate: self.state.maxDate, date: newValue, displayingMonthSelection: self.state.displayingMonthSelection, displayingDateSelection: self.state.displayingDateSelection, displayingTimeSelection: self.state.displayingTimeSelection, selectedMonth: newValue.flatMap { monthForDate($0, calendar: self.pickerCalendar) } ?? self.state.selectedMonth)
+             self.updateState(updatedState, animated: false)
+             
+             if let size = self.validLayout {
+@@ -435,27 +438,32 @@ public final class DatePickerNode: ASDisplayNode {
+         }
+     }
+     
+-    public init(theme: DatePickerTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, title: String = "", hasValueRow: Bool = true) {
++    public init(theme: DatePickerTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, title: String = "", hasValueRow: Bool = true, timeZone: TimeZone? = nil) {
++        var pickerCalendar = calendar
++        if let timeZone {
++            pickerCalendar.timeZone = timeZone
++        }
++        self.pickerCalendar = pickerCalendar
+         self.theme = theme
+         self.strings = strings
+         self.dateTimeFormat = dateTimeFormat
+         self.hasValueRow = hasValueRow
+         
+-        self.state = State(minDate: telegramReleaseDate, maxDate: upperLimitDate, date: nil, displayingMonthSelection: false, displayingDateSelection: false, displayingTimeSelection: false, selectedMonth: monthForDate(Date()))
++        self.state = State(minDate: telegramReleaseDate, maxDate: upperLimitDate, date: nil, displayingMonthSelection: false, displayingDateSelection: false, displayingTimeSelection: false, selectedMonth: monthForDate(Date(), calendar: pickerCalendar))
+         self.title = title
+         
+         let initialDate: Date
+-        if let date = calendar.date(byAdding: .hour, value: 11, to: monthForDate(Date())) {
++        if let date = pickerCalendar.date(byAdding: .hour, value: 11, to: monthForDate(Date(), calendar: pickerCalendar)) {
+             initialDate = date
+         } else {
+-            initialDate = monthForDate(Date())
++            initialDate = monthForDate(Date(), calendar: pickerCalendar)
+         }
+         
+         self.timeTitleNode = ImmediateTextNode()
+         self.timeTitleNode.attributedText = NSAttributedString(string: title, font: Font.regular(17.0), textColor: theme.textColor)
+         
+         var timeChangedImpl: ((Date) -> Void)?
+-        self.timePickerNode = TimePickerNode(theme: theme, date: self.state.date ?? initialDate, valueChanged: { date in
++        self.timePickerNode = TimePickerNode(theme: theme, date: self.state.date ?? initialDate, calendar: pickerCalendar, valueChanged: { date in
+             timeChangedImpl?(date)
+         })
+         
+@@ -479,7 +487,7 @@ public final class DatePickerNode: ASDisplayNode {
+         self.timePickerBackgroundNode.isUserInteractionEnabled = false
+         
+         var monthChangedImpl: ((Date) -> Void)?
+-        self.monthPickerNode = MonthPickerNode(theme: theme, strings: strings, date: self.state.date ?? initialDate, yearRange: yearRange(for: self.state), valueChanged: { date in
++        self.monthPickerNode = MonthPickerNode(theme: theme, strings: strings, date: self.state.date ?? initialDate, yearRange: yearRange(for: self.state, calendar: pickerCalendar), calendar: pickerCalendar, valueChanged: { date in
+             monthChangedImpl?(date)
+         })
+         self.monthPickerNode.minimumDate = self.state.minDate
+@@ -578,7 +586,7 @@ public final class DatePickerNode: ASDisplayNode {
+         
+         monthChangedImpl = { [weak self] date in
+             if let strongSelf = self {
+-                let updatedState = State(minDate: strongSelf.state.minDate, maxDate: strongSelf.state.maxDate, date: date, displayingMonthSelection: strongSelf.state.displayingMonthSelection, displayingDateSelection: strongSelf.state.displayingDateSelection, displayingTimeSelection: strongSelf.state.displayingTimeSelection, selectedMonth: monthForDate(date))
++                let updatedState = State(minDate: strongSelf.state.minDate, maxDate: strongSelf.state.maxDate, date: date, displayingMonthSelection: strongSelf.state.displayingMonthSelection, displayingDateSelection: strongSelf.state.displayingDateSelection, displayingTimeSelection: strongSelf.state.displayingTimeSelection, selectedMonth: monthForDate(date, calendar: strongSelf.pickerCalendar))
+                 strongSelf.updateState(updatedState, animated: false)
+                 
+                 strongSelf.valueUpdated?(date)
+@@ -603,18 +611,18 @@ public final class DatePickerNode: ASDisplayNode {
+     private func accessibilityMoveSelectedDay(by offset: Int) {
+         let targetDate: Date
+         if let date = self.state.date {
+-            guard let value = calendar.date(byAdding: .day, value: offset, to: date) else {
++            guard let value = self.pickerCalendar.date(byAdding: .day, value: offset, to: date) else {
+                 return
+             }
+             targetDate = value
+         } else {
+             targetDate = self.state.selectedMonth
+         }
+-        let month = monthForDate(targetDate)
++        let month = monthForDate(targetDate, calendar: self.pickerCalendar)
+         guard self.months.contains(month) else {
+             return
+         }
+-        let day = calendar.component(.day, from: targetDate)
++        let day = self.pickerCalendar.component(.day, from: targetDate)
+         let _ = self.selectDay(day, inMonth: month)
+     }
+     
+@@ -635,13 +643,13 @@ public final class DatePickerNode: ASDisplayNode {
+         self.state = state
+         
+         if previousState.minDate != state.minDate || previousState.maxDate != state.maxDate {
+-            self.monthPickerNode.yearRange = yearRange(for: state)
++            self.monthPickerNode.yearRange = yearRange(for: state, calendar: self.pickerCalendar)
+             self.setupItems()
+         }
+         self.updateCurrentIndex()
+         
+         let initialDate: Date
+-        if let date = calendar.date(byAdding: .hour, value: 11, to: self.state.selectedMonth) {
++        if let date = self.pickerCalendar.date(byAdding: .hour, value: 11, to: self.state.selectedMonth) {
+             initialDate = date
+         } else {
+             initialDate = self.state.selectedMonth
+@@ -655,13 +663,13 @@ public final class DatePickerNode: ASDisplayNode {
+     }
+     
+     private func setupItems() {
+-        self.months = datePickerMonths(minDate: self.state.minDate, maxDate: self.state.maxDate)
++        self.months = datePickerMonths(minDate: self.state.minDate, maxDate: self.state.maxDate, calendar: self.pickerCalendar)
+     }
+     
+     private func updateCurrentIndex() {
+         // The page follows `selectedMonth`, the month on screen, not `date`: rebuilding the pages
+         // after the user paged away from the date's month must stay where they paged to.
+-        self.currentIndex = datePickerMonthIndex(of: self.state.selectedMonth, in: self.months)
++        self.currentIndex = datePickerMonthIndex(of: self.state.selectedMonth, in: self.months, calendar: self.pickerCalendar)
+         
+         // The header and the previous/next buttons read `selectedMonth`, so a month without a page
+         // becomes the page shown for it.
+@@ -713,11 +721,11 @@ public final class DatePickerNode: ASDisplayNode {
+     /// Selects `day` of `month` (a page's month), keeping the selected time of day, when the result is within the
+     /// limits. Returns whether it was selected.
+     private func selectDay(_ day: Int, inMonth month: Date) -> Bool {
+-        let monthComponents = calendar.dateComponents([.month, .year], from: month)
++        let monthComponents = self.pickerCalendar.dateComponents([.month, .year], from: month)
+         
+         var dateComponents: DateComponents
+         if let date = self.date {
+-            dateComponents = calendar.dateComponents([.hour, .minute, .day, .month, .year], from: date)
++            dateComponents = self.pickerCalendar.dateComponents([.hour, .minute, .day, .month, .year], from: date)
+             dateComponents.year = monthComponents.year
+             dateComponents.month = monthComponents.month
+             dateComponents.day = day
+@@ -730,21 +738,21 @@ public final class DatePickerNode: ASDisplayNode {
+             dateComponents.minute = 0
+         }
+         
+-        if let date = calendar.date(from: dateComponents), date <= self.minimumDate {
+-            let minimumDateComponents = calendar.dateComponents([.hour, .minute, .day, .month, .year], from: self.minimumDate)
++        if let date = self.pickerCalendar.date(from: dateComponents), date <= self.minimumDate {
++            let minimumDateComponents = self.pickerCalendar.dateComponents([.hour, .minute, .day, .month, .year], from: self.minimumDate)
+             if let hour = minimumDateComponents.hour {
+                 dateComponents.hour = hour + 3
+             }
+         }
+         
+-        if let date = calendar.date(from: dateComponents), date > self.maximumDate {
+-            let maximumDateComponents = calendar.dateComponents([.hour, .minute, .day, .month, .year], from: self.maximumDate)
++        if let date = self.pickerCalendar.date(from: dateComponents), date > self.maximumDate {
++            let maximumDateComponents = self.pickerCalendar.dateComponents([.hour, .minute, .day, .month, .year], from: self.maximumDate)
+             if let hour = maximumDateComponents.hour {
+                 dateComponents.hour = hour - 1
+             }
+         }
+         
+-        if let date = calendar.date(from: dateComponents), date >= self.minimumDate && date < self.maximumDate {
++        if let date = self.pickerCalendar.date(from: dateComponents), date >= self.minimumDate && date < self.maximumDate {
+             let updatedState = State(minDate: self.state.minDate, maxDate: self.state.maxDate, date: date, displayingMonthSelection: self.state.displayingMonthSelection, displayingDateSelection: self.state.displayingDateSelection, displayingTimeSelection: self.state.displayingTimeSelection, selectedMonth: month)
+             self.updateState(updatedState, animated: false)
+             
+@@ -825,7 +833,7 @@ public final class DatePickerNode: ASDisplayNode {
+                     current.date = self.state.date
+                 } else {
+                     wasAdded = true
+-                    let addedItemNode = MonthNode(theme: self.theme, month: self.months[i], minimumDate: self.state.minDate, maximumDate: self.state.maxDate, date: self.state.date)
++                    let addedItemNode = MonthNode(theme: self.theme, month: self.months[i], minimumDate: self.state.minDate, maximumDate: self.state.maxDate, date: self.state.date, calendar: self.pickerCalendar)
+                     itemNode = addedItemNode
+                     self.monthNodes[self.months[i]] = addedItemNode
+                     self.contentNode.addSubnode(addedItemNode)
+@@ -873,7 +881,7 @@ public final class DatePickerNode: ASDisplayNode {
+         let sideInset: CGFloat = 16.0
+         
+         let month = self.state.selectedMonth
+-        let components = calendar.dateComponents([.month, .year], from: month)
++        let components = self.pickerCalendar.dateComponents([.month, .year], from: month)
+         
+         let timeTitleSize = self.timeTitleNode.updateLayout(size)
+         self.timeTitleNode.frame = CGRect(origin: CGPoint(x: 16.0, y: 12.0), size: timeTitleSize)
+@@ -908,11 +916,8 @@ public final class DatePickerNode: ASDisplayNode {
+         self.nextButtonNode.accessibilityElementsHidden = self.state.displayingMonthSelection
+         
+         let date = self.date ?? Date()
+-        var t: time_t = Int(date.timeIntervalSince1970)
+-        var timeinfo = tm()
+-        localtime_r(&t, &timeinfo);
+-        
+-        let timeString = stringForShortTimestamp(hours: Int32(timeinfo.tm_hour), minutes: Int32(timeinfo.tm_min), dateTimeFormat: self.dateTimeFormat)
++        let timeComponents = self.pickerCalendar.dateComponents([.hour, .minute], from: date)
++        let timeString = stringForShortTimestamp(hours: Int32(timeComponents.hour ?? 0), minutes: Int32(timeComponents.minute ?? 0), dateTimeFormat: self.dateTimeFormat)
+         self.timeButtonNode.setTitle(timeString, with: Font.with(size: 17.0, traits: .monospacedNumbers), with: self.state.displayingTimeSelection ? self.theme.accentColor : self.theme.textColor, for: .normal)
+         
+         var timeSize = self.timeButtonNode.measure(size)
+@@ -931,7 +936,7 @@ public final class DatePickerNode: ASDisplayNode {
+         let daysSideInset: CGFloat = 12.0
+         let cellSize: CGFloat = floor((constrainedSize.width - daysSideInset * 2.0) / 7.0)
+         
+-        var dayIndex: Int32 = Int32(calendar.firstWeekday) - 1
++        var dayIndex: Int32 = Int32(self.pickerCalendar.firstWeekday) - 1
+         for i in 0 ..< self.dayNodes.count {
+             let dayNode = self.dayNodes[i]
+             dayNode.attributedText = NSAttributedString(string: shortStringForDayOfWeek(strings: self.strings, day: dayIndex % 7).uppercased(), font: dayFont, textColor: theme.secondaryTextColor)
+@@ -1009,7 +1014,7 @@ public final class DatePickerNode: ASDisplayNode {
+     }
+ 
+     @objc private func previousButtonPressed() {
+-        guard let month = monthByAdding(-1, to: self.state.selectedMonth), let size = self.validLayout else {
++        guard let month = monthByAdding(-1, to: self.state.selectedMonth, calendar: self.pickerCalendar), let size = self.validLayout else {
+             return
+         }
+             
+@@ -1020,7 +1025,7 @@ public final class DatePickerNode: ASDisplayNode {
+     }
+     
+     @objc private func nextButtonPressed() {
+-        guard let month = monthByAdding(1, to: self.state.selectedMonth), let size = self.validLayout else {
++        guard let month = monthByAdding(1, to: self.state.selectedMonth, calendar: self.pickerCalendar), let size = self.validLayout else {
+             return
+         }
+             
+@@ -1032,6 +1037,7 @@ public final class DatePickerNode: ASDisplayNode {
+ }
+ 
+ private final class MonthPickerNode: ASDisplayNode, UIPickerViewDelegate, UIPickerViewDataSource {
++    private let calendar: Calendar
+     private let theme: DatePickerTheme
+     private let strings: PresentationStrings
+     
+@@ -1052,7 +1058,8 @@ private final class MonthPickerNode: ASDisplayNode, UIPickerViewDelegate, UIPick
+     private let valueChanged: (Date) -> Void
+     private let pickerView: UIPickerView
+     
+-    init(theme: DatePickerTheme, strings: PresentationStrings, date: Date, yearRange: Range<Int>, valueChanged: @escaping (Date) -> Void) {
++    init(theme: DatePickerTheme, strings: PresentationStrings, date: Date, yearRange: Range<Int>, calendar: Calendar, valueChanged: @escaping (Date) -> Void) {
++        self.calendar = calendar
+         self.theme = theme
+         self.strings = strings
+         
+@@ -1140,7 +1147,7 @@ private final class MonthPickerNode: ASDisplayNode, UIPickerViewDelegate, UIPick
+         
+ //        var invalid = false
+         if let minimumDate = self.minimumDate, let maximumDate = self.maximumDate {
+-            let minimumMonthDate = monthForDate(minimumDate)
++            let minimumMonthDate = monthForDate(minimumDate, calendar: self.calendar)
+             var fixDate: Date?
+             if date < minimumDate {
+                 fixDate = minimumMonthDate
+@@ -1172,6 +1179,7 @@ private final class MonthPickerNode: ASDisplayNode, UIPickerViewDelegate, UIPick
+ }
+ 
+ private final class TimePickerNode: ASDisplayNode {
++    private let calendar: Calendar
+     private let theme: DatePickerTheme
+     
+     var date: Date {
+@@ -1189,7 +1197,8 @@ private final class TimePickerNode: ASDisplayNode {
+     private let valueChanged: (Date) -> Void
+     private let pickerView: UIDatePicker
+     
+-    init(theme: DatePickerTheme, date: Date, valueChanged: @escaping (Date) -> Void) {
++    init(theme: DatePickerTheme, date: Date, calendar: Calendar, valueChanged: @escaping (Date) -> Void) {
++        self.calendar = calendar
+         self.theme = theme
+         UILabel.setDateLabel(theme.textColor)
+         
+@@ -1203,6 +1212,8 @@ private final class TimePickerNode: ASDisplayNode {
+         super.init()
+         
+         self.pickerView.datePickerMode = .time
++        self.pickerView.calendar = calendar
++        self.pickerView.timeZone = calendar.timeZone
+         self.view.addSubview(self.pickerView)
+         
+         self.pickerView.addTarget(self, action: #selector(self.datePickerUpdated), for: .valueChanged)
+diff --git a/submodules/TelegramUI/Components/ChatScheduleTimeController/BUILD b/submodules/TelegramUI/Components/ChatScheduleTimeController/BUILD
+index 738f0e7e..f037d441 100644
+--- a/submodules/TelegramUI/Components/ChatScheduleTimeController/BUILD
++++ b/submodules/TelegramUI/Components/ChatScheduleTimeController/BUILD
+@@ -34,6 +34,7 @@ swift_library(
+         "//submodules/Components/SheetComponent",
+         "//submodules/Components/ResizableSheetComponent",
+         "//submodules/DatePickerNode",
++        "//submodules/TelegramUI/Components/Settings/TimezoneSelectionScreen",
+         "//submodules/TelegramUI/Components/ButtonComponent",
+         "//submodules/TelegramUI/Components/GlassBackgroundComponent",
+         "//submodules/TelegramUI/Components/GlassBarButtonComponent",
+diff --git a/submodules/TelegramUI/Components/ChatScheduleTimeController/Sources/ChatScheduleTimeScreen.swift b/submodules/TelegramUI/Components/ChatScheduleTimeController/Sources/ChatScheduleTimeScreen.swift
+index 598805ed..dbbda8a9 100644
+--- a/submodules/TelegramUI/Components/ChatScheduleTimeController/Sources/ChatScheduleTimeScreen.swift
++++ b/submodules/TelegramUI/Components/ChatScheduleTimeController/Sources/ChatScheduleTimeScreen.swift
+@@ -19,6 +19,7 @@ import GlassBarButtonComponent
+ import DatePickerNode
+ import UndoUI
+ import TooltipUI
++import TimezoneSelectionScreen
+ 
+ private let calendar = Calendar(identifier: .gregorian)
+ 
+@@ -90,6 +91,17 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+         
+         private let timeTitle = ComponentView<Empty>()
+         private let timeValue = ComponentView<Empty>()
++        private let theirTimeTitle = ComponentView<Empty>()
++        private let theirTimeValue = ComponentView<Empty>()
++        private let theirTimeSubtitle = ComponentView<Empty>()
++        private var isPickingTheirTime = false
++        private var selectedTimeZone: TimeZone?
++        private var scheduleCalendar: Calendar {
++            var calendar = Calendar(identifier: .gregorian)
++            calendar.locale = Locale.current
++            calendar.timeZone = TimeZone.current
++            return calendar
++        }
+         
+         private let bottomSeparator = SimpleLayer()
+         
+@@ -160,6 +172,67 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+             }
+         }
+         
++        private var theirCalendar: Calendar {
++            var calendar = self.scheduleCalendar
++            calendar.timeZone = self.selectedTimeZone ?? TimeZone.current
++            return calendar
++        }
++
++        private func changeTimeZone(_ identifier: String) {
++            let zone = identifier == "local" ? TimeZone.current : TimeZone(identifier: identifier)
++            guard let zone else { return }
++            // Selecting a zone never changes the already scheduled absolute instant.
++            // Keep the native calendar in the sender's zone and return to the same editor.
++            self.selectedTimeZone = zone
++            self.isPickingTime = true
++            self.isPickingTheirTime = true
++            self.isPickingRepeatPeriod = false
++            self.state?.updated(transition: .easeInOut(duration: 0.22))
++        }
++
++        private func zoneCity(_ zone: TimeZone) -> String {
++            if zone.identifier == "GMT" || zone.identifier == "Etc/UTC" || zone.identifier == "UTC" { return "UTC" }
++            return (zone.identifier.split(separator: "/").last.map(String.init) ?? zone.identifier).replacingOccurrences(of: "_", with: " ")
++        }
++
++        private func displayTime(_ date: Date, zone: TimeZone, dateTimeFormat: PresentationDateTimeFormat) -> String {
++            var calendar = Calendar(identifier: .gregorian)
++            calendar.timeZone = zone
++            let components = calendar.dateComponents([.hour, .minute], from: date)
++            return stringForShortTimestamp(hours: Int32(components.hour ?? 0), minutes: Int32(components.minute ?? 0), dateTimeFormat: dateTimeFormat)
++        }
++
++        private func openTimeZoneSelection() {
++            guard let component = self.component, let environment = self.environment, let presenter = environment.controller() else { return }
++            // The time editor remains underneath the native timezone selector.
++            self.isPickingRepeatPeriod = false
++            let date = self.date ?? Date()
++            var items: [TimeZoneList.Item] = [
++                TimeZoneList.Item(id: "local", title: "Same as me · " + self.zoneCity(TimeZone.current), utcOffset: Int32(TimeZone.current.secondsFromGMT(for: date)))
++            ]
++            for id in TimeZone.knownTimeZoneIdentifiers {
++                guard let zone = TimeZone(identifier: id) else { continue }
++                let city = self.zoneCity(zone)
++                let region = id.split(separator: "/").first.map(String.init) ?? ""
++                items.append(TimeZoneList.Item(id: id, title: city + " · " + region, utcOffset: Int32(zone.secondsFromGMT(for: date))))
++            }
++            let zones = TimeZoneList(items: items, hashValue: 0)
++            var completed: ((String) -> Void)?
++            let selector = TimezoneSelectionScreen(context: component.context, scheduleTimeZoneList: zones, completed: { id in
++                completed?(id)
++            })
++            selector.navigationPresentation = .modal
++            completed = { [weak self, weak selector] id in
++                self?.changeTimeZone(id)
++                selector?.dismiss()
++            }
++            if presenter.navigationController != nil {
++                presenter.push(selector)
++            } else {
++                presenter.present(selector, in: .window(.root))
++            }
++        }
++
+         private func presentSilentPostingTooltip() {
+             guard let component = self.component, let sourceView = self.silent.view else {
+                 return
+@@ -257,7 +330,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+                         
+             self.component = component
+             self.state = state
+-            
++
+             let strings = environment.strings
+             
+             let sideInset: CGFloat = 39.0
+@@ -294,7 +367,6 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+                 transition.setFrame(view: titleView, frame: titleFrame)
+             }
+             contentHeight += 62.0
+-            
+             var added = false
+             let datePicker: DatePickerNode
+             if let current = self.datePicker {
+@@ -317,7 +389,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+                         self.state?.updated()
+                     }
+                 }
+-                self.addSubview(datePicker.view)
++                self.insertSubview(datePicker.view, at: 0)
+                 self.datePicker = datePicker
+             }
+             datePicker.heightUpdated = { [weak self] height in
+@@ -366,24 +438,33 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+             
+             let date = self.date ?? Date()
+             var timeValueFrame: CGRect?
+-            
+-            switch component.mode {
+-            case .search:
+-                break
+-            default:
++            if case .search = component.mode {
++                // Search has no time controls.
++            } else {
+                 transition.setFrame(layer: self.topSeparator, frame: CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: CGSize(width: availableSize.width - sideInset * 2.0, height: UIScreenPixel)))
+                 self.topSeparator.backgroundColor = environment.theme.list.itemBlocksSeparatorColor.cgColor
+                 if self.topSeparator.superlayer == nil {
+                     self.layer.addSublayer(self.topSeparator)
+                 }
+-                
++            }
++
++            switch component.mode {
++            case .search:
++                break
++            default:
++                let primaryTimeTitle: String
++                if case .scheduledMessages = component.mode {
++                    primaryTimeTitle = "My time"
++                } else {
++                    primaryTimeTitle = strings.ScheduleMessage_Time
++                }
+                 let timeTitleSize = self.timeTitle.update(
+                     transition: transition,
+                     component: AnyComponent(
+-                        Text(text: strings.ScheduleMessage_Time, font: Font.regular(17.0), color: environment.theme.actionSheet.primaryTextColor)
++                        Text(text: primaryTimeTitle, font: Font.regular(17.0), color: environment.theme.actionSheet.primaryTextColor)
+                     ),
+                     environment: {},
+-                    containerSize: availableSize
++                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0 - 92.0, height: 40.0)
+                 )
+                 let timeTitleFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight + 16.0), size: timeTitleSize)
+                 if let timeTitleView = self.timeTitle.view {
+@@ -392,12 +473,8 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+                     }
+                     transition.setFrame(view: timeTitleView, frame: timeTitleFrame)
+                 }
+-                
+-                var t: time_t = Int(date.timeIntervalSince1970)
+-                var timeinfo = tm()
+-                localtime_r(&t, &timeinfo);
+-                
+-                let timeString = stringForShortTimestamp(hours: Int32(timeinfo.tm_hour), minutes: Int32(timeinfo.tm_min), dateTimeFormat: environment.dateTimeFormat)
++
++                let timeString = self.displayTime(date, zone: self.scheduleCalendar.timeZone, dateTimeFormat: environment.dateTimeFormat)
+                 let timeValueSize = self.timeValue.update(
+                     transition: transition,
+                     component: AnyComponent(
+@@ -406,7 +483,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+                                 ButtonContentComponent(
+                                     theme: environment.theme,
+                                     text: timeString,
+-                                    isActive: self.isPickingTime,
++                                    isActive: self.isPickingTime && !self.isPickingTheirTime,
+                                     isLocked: false
+                                 )
+                             ),
+@@ -414,15 +491,13 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+                                 guard let self else {
+                                     return
+                                 }
+-                                if self.isPickingRepeatPeriod {
+-                                    self.isPickingRepeatPeriod = false
+-                                } else {
+-                                    self.isPickingTime = !self.isPickingTime
+-                                }
++                                self.isPickingRepeatPeriod = false
++                                self.isPickingTime = !self.isPickingTime || self.isPickingTheirTime
++                                self.isPickingTheirTime = false
+                                 self.state?.updated()
+                             },
+                             animateScale: false,
+-                            accessibility: ComponentAccessibility(label: strings.ScheduleMessage_Time, value: timeString, traits: self.isPickingTime ? .selected : [])
++                            accessibility: ComponentAccessibility(label: primaryTimeTitle, value: timeString, traits: self.isPickingTime && !self.isPickingTheirTime ? [.button, .selected] : .button)
+                         )
+                     ),
+                     environment: {
+@@ -437,10 +512,86 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+                     }
+                     transition.setFrame(view: timeValueView, frame: timeValueFrameValue)
+                 }
+-                
++
+                 contentHeight += 56.0
+             }
+-            
++
++
++            var theirValueFrame: CGRect?
++            if case let .scheduledMessages(peerId, _) = component.mode {
++                let theirLabel = peerId.namespace == Namespaces.Peer.CloudUser ? "Their time" : "Other time"
++                let theirZone = self.selectedTimeZone
++                let color = environment.theme.actionSheet.primaryTextColor
++                let subtitle: String?
++                if let zone = theirZone {
++                    let formatter = DateFormatter()
++                    formatter.timeZone = zone
++                    formatter.setLocalizedDateFormatFromTemplate("EEE d MMM")
++                    let localDay = self.scheduleCalendar.dateComponents([.year, .month, .day], from: date)
++                    let remoteDay = self.theirCalendar.dateComponents([.year, .month, .day], from: date)
++                    subtitle = self.zoneCity(zone) + (localDay != remoteDay ? " · " + formatter.string(from: date) : "")
++                } else {
++                    subtitle = nil
++                }
++                let timeText = theirZone.map { self.displayTime(date, zone: $0, dateTimeFormat: environment.dateTimeFormat) } ?? "Set time zone"
++                let buttonSize = self.theirTimeValue.update(
++                    transition: transition,
++                    component: AnyComponent(PlainButtonComponent(
++                        content: AnyComponent(ButtonContentComponent(
++                            theme: environment.theme,
++                            text: timeText,
++                            isActive: theirZone == nil || self.isPickingTheirTime,
++                            isLocked: false
++                        )),
++                        action: { [weak self] in
++                            guard let self else { return }
++                            self.isPickingRepeatPeriod = false
++                            self.isPickingTime = !self.isPickingTime || !self.isPickingTheirTime
++                            self.isPickingTheirTime = self.isPickingTime
++                            self.state?.updated(transition: .easeInOut(duration: 0.22))
++                        },
++                        animateScale: false,
++                        accessibility: ComponentAccessibility(label: theirLabel, value: timeText + (subtitle.map { ", " + $0 } ?? ""), traits: self.isPickingTheirTime ? [.button, .selected] : .button)
++                    )),
++                    environment: {},
++                    containerSize: CGSize(width: min(availableSize.width * 0.48, availableSize.width - 2.0 * sideInset - 90.0), height: 44.0)
++                )
++                let labelWidth = max(60.0, availableSize.width - sideInset * 2.0 - buttonSize.width - 10.0)
++                let labelSize = self.theirTimeTitle.update(
++                    transition: transition,
++                    component: AnyComponent(Text(text: theirLabel, font: Font.regular(17.0), color: color)),
++                    environment: {},
++                    containerSize: CGSize(width: labelWidth, height: 34.0)
++                )
++                let rowHeight: CGFloat = subtitle == nil ? 56.0 : 61.0
++                let labelY = contentHeight + (subtitle == nil ? 16.0 : 9.0)
++                if let view = self.theirTimeTitle.view {
++                    if view.superview == nil { self.addSubview(view) }
++                    transition.setFrame(view: view, frame: CGRect(x: sideInset, y: labelY, width: labelSize.width, height: labelSize.height))
++                }
++                if let subtitle {
++                    let subtitleSize = self.theirTimeSubtitle.update(
++                        transition: transition,
++                        component: AnyComponent(Text(text: subtitle, font: Font.regular(12.0), color: color.withMultipliedAlpha(0.64))),
++                        environment: {},
++                        containerSize: CGSize(width: labelWidth, height: 20.0)
++                    )
++                    if let view = self.theirTimeSubtitle.view {
++                        if view.superview == nil { self.addSubview(view) }
++                        transition.setFrame(view: view, frame: CGRect(x: sideInset, y: labelY + labelSize.height + 3.0, width: subtitleSize.width, height: subtitleSize.height))
++                    }
++                } else {
++                    self.theirTimeSubtitle.view?.removeFromSuperview()
++                }
++                let frame = CGRect(x: availableSize.width - sideInset - buttonSize.width, y: contentHeight + floorToScreenPixels((rowHeight - buttonSize.height) / 2.0), width: buttonSize.width, height: buttonSize.height)
++                theirValueFrame = frame
++                if let view = self.theirTimeValue.view {
++                    if view.superview == nil { self.addSubview(view) }
++                    transition.setFrame(view: view, frame: frame)
++                }
++                contentHeight += rowHeight
++            }
++
+             var repeatValueFrame = CGRect()
+             if case .format = component.mode {
+                 contentHeight += 8.0
+@@ -513,6 +664,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+                                 }
+                                 if self.isPickingTime {
+                                     self.isPickingTime = false
++                                    self.isPickingTheirTime = false
+                                 } else {
+                                     self.isPickingRepeatPeriod = !self.isPickingRepeatPeriod
+                                 }
+@@ -539,9 +691,9 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+             let buttonTitle: String
+             switch component.mode {
+             case .scheduledMessages:
+-                if calendar.isDateInToday(date) {
++                if self.scheduleCalendar.isDateInToday(date) {
+                     buttonTitle = strings.Conversation_ScheduleMessage_SendToday(time).string
+-                } else if calendar.isDateInTomorrow(date) {
++                } else if self.scheduleCalendar.isDateInTomorrow(date) {
+                     buttonTitle = strings.Conversation_ScheduleMessage_SendTomorrow(time).string
+                 } else {
+                     buttonTitle = strings.Conversation_ScheduleMessage_SendOn(self.dateFormatter.string(from: date), time).string
+@@ -575,12 +727,13 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+                     content: AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(
+                         Text(text: buttonTitle, font: Font.semibold(17.0), color: environment.theme.list.itemCheckColors.foregroundColor)
+                     )),
+-                    isEnabled: true,
++                    isEnabled: self.selectedTimeZone == nil || ((self.minDate ?? Date()) <= date && date <= (self.maxDate ?? Date.distantFuture)),
+                     displaysProgress: false,
+                     action: { [weak self] in
+                         guard let self, let component = self.component, let controller = self.environment?.controller() as? ChatScheduleTimeScreen else {
+                             return
+                         }
++                        if self.selectedTimeZone != nil, let date = self.date, date < (self.minDate ?? Date()) || date > (self.maxDate ?? Date.distantFuture) { return }
+                         controller.completion(
+                             ChatScheduleTimeScreen.Result(
+                                 time: Int32(self.date?.timeIntervalSince1970 ?? 0),
+@@ -709,45 +862,59 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
+                 datePicker.headerTrailingInset = headerTrailingInset
+             }
+             
+-            if self.isPickingTime, let timeValueFrame {
++            let editorFrame = self.isPickingTheirTime ? theirValueFrame : timeValueFrame
++            if self.isPickingTime, let editorFrame {
++                let valueUpdated: (Date) -> Void = { [weak self] value in
++                    guard let self else { return }
++                    var date = value
++                    if let minDate = self.minDate, date < minDate {
++                        if self.isPickingTheirTime {
++                            date = minDate
++                        } else if let nextDayDate = self.scheduleCalendar.date(byAdding: .day, value: 1, to: date) {
++                            date = nextDayDate
++                        }
++                    }
++                    if let maxDate = self.maxDate, date > maxDate {
++                        date = maxDate
++                    }
++                    self.date = date
++                    self.datePicker?.date = date
++                    self.state?.updated()
++                }
++                let menuContent: AnyComponent<Empty>
++                if self.isPickingTheirTime {
++                    menuContent = AnyComponent(TheirTimeMenuComponent(
++                        value: self.date ?? Date(),
++                        timeZone: self.selectedTimeZone,
++                        city: self.selectedTimeZone.map(self.zoneCity),
++                        minimumDate: self.minDate,
++                        maximumDate: self.maxDate,
++                        theme: environment.theme,
++                        chooseTimeZone: { [weak self] in self?.openTimeZoneSelection() },
++                        valueUpdated: valueUpdated
++                    ))
++                } else {
++                    menuContent = AnyComponent(TimeMenuComponent(
++                        value: self.date ?? Date(),
++                        timeZone: self.scheduleCalendar.timeZone,
++                        valueUpdated: valueUpdated
++                    ))
++                }
+                 let _ = self.timePicker.update(
+                     transition: transition,
+-                    component: AnyComponent(
+-                        MenuComponent(
+-                            theme: environment.theme,
+-                            strings: strings,
+-                            sourceFrame: timeValueFrame,
+-                            component: AnyComponent(TimeMenuComponent(
+-                                value: self.date ?? Date(),
+-                                valueUpdated: { [weak self] value in
+-                                    guard let self else {
+-                                        return
+-                                    }
+-                                    var date = value
+-                                    if let minDate = self.minDate, date < minDate {
+-                                        let timeZone = TimeZone(secondsFromGMT: 0)!
+-                                        var calendar = Calendar(identifier: .gregorian)
+-                                        calendar.timeZone = timeZone
+-                                        if let nextDayDate = calendar.date(byAdding: .day, value: 1, to: date) {
+-                                            date = nextDayDate
+-                                        }
+-                                    }
+-                                    self.date = date
+-                                    self.datePicker?.date = date
+-                                    self.state?.updated()
+-                                }
+-                            )),
+-                            dismiss: { [weak self] in
+-                                guard let self else {
+-                                    return
+-                                }
+-                                self.isPickingTime = false
+-                                self.state?.updated()
+-                            }
+-                        )
+-                    ),
+-                    environment: {
+-                    },
++                    component: AnyComponent(MenuComponent(
++                        theme: environment.theme,
++                        strings: strings,
++                        sourceFrame: editorFrame,
++                        component: menuContent,
++                        dismiss: { [weak self] in
++                            guard let self else { return }
++                            self.isPickingTime = false
++                            self.isPickingTheirTime = false
++                            self.state?.updated()
++                        }
++                    )),
++                    environment: {},
+                     containerSize: contentSize
+                 )
+                 let timePickerFrame = CGRect(origin: .zero, size: contentSize)
+@@ -1451,7 +1618,9 @@ private final class MenuComponent: Component {
+                 environment: {},
+                 containerSize: availableSize
+             )
+-            let backgroundFrame = CGRect(origin: CGPoint(x: component.sourceFrame.maxX - componentSize.width, y: component.sourceFrame.minY - componentSize.height - 20.0), size: componentSize)
++            let preferredX = component.sourceFrame.maxX - componentSize.width
++            let menuX = max(12.0, min(preferredX, availableSize.width - componentSize.width - 12.0))
++            let backgroundFrame = CGRect(origin: CGPoint(x: menuX, y: max(8.0, component.sourceFrame.minY - componentSize.height - 20.0)), size: componentSize)
+             if let view = componentView.view {
+                 if view.superview == nil {
+                     self.backgroundView.contentView.addSubview(view)
+@@ -1816,18 +1985,21 @@ private final class RepeatMenuComponent: Component {
+ 
+ private final class TimeMenuComponent: Component {
+     let value: Date
++    let timeZone: TimeZone
+     let valueUpdated: (Date) -> Void
+ 
+     init(
+         value: Date,
++        timeZone: TimeZone,
+         valueUpdated: @escaping (Date) -> Void
+     ) {
+         self.value = value
++        self.timeZone = timeZone
+         self.valueUpdated = valueUpdated
+     }
+ 
+     public static func == (lhs: TimeMenuComponent, rhs: TimeMenuComponent) -> Bool {
+-        return lhs.value == rhs.value
++        return lhs.value == rhs.value && lhs.timeZone == rhs.timeZone
+     }
+ 
+     public final class View: UIView {
+@@ -1860,8 +2032,9 @@ private final class TimeMenuComponent: Component {
+         func update(component: TimeMenuComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+             let previous = self.component
+             self.component = component
++            self.picker.timeZone = component.timeZone
+ 
+-            if previous == nil || abs(component.value.timeIntervalSince(self.picker.date)) > 0.5 {
++            if previous == nil || previous?.timeZone != component.timeZone || abs(component.value.timeIntervalSince(self.picker.date)) > 0.5 {
+                 self.picker.setDate(component.value, animated: false)
+             }
+ 
+@@ -1884,3 +2057,125 @@ private final class TimeMenuComponent: Component {
+         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
+     }
+ }
++
++private final class TheirTimeMenuComponent: Component {
++    let value: Date
++    let timeZone: TimeZone?
++    let city: String?
++    let minimumDate: Date?
++    let maximumDate: Date?
++    let theme: PresentationTheme
++    let chooseTimeZone: () -> Void
++    let valueUpdated: (Date) -> Void
++
++    init(value: Date, timeZone: TimeZone?, city: String?, minimumDate: Date?, maximumDate: Date?, theme: PresentationTheme, chooseTimeZone: @escaping () -> Void, valueUpdated: @escaping (Date) -> Void) {
++        self.value = value
++        self.timeZone = timeZone
++        self.city = city
++        self.minimumDate = minimumDate
++        self.maximumDate = maximumDate
++        self.theme = theme
++        self.chooseTimeZone = chooseTimeZone
++        self.valueUpdated = valueUpdated
++    }
++
++    static func ==(lhs: TheirTimeMenuComponent, rhs: TheirTimeMenuComponent) -> Bool {
++        return lhs.value == rhs.value && lhs.timeZone == rhs.timeZone && lhs.city == rhs.city && lhs.minimumDate == rhs.minimumDate && lhs.maximumDate == rhs.maximumDate && lhs.theme === rhs.theme
++    }
++
++    final class View: UIView {
++        private let zoneButton = UIControl()
++        private let titleLabel = UILabel()
++        private let valueLabel = UILabel()
++        private let arrow = UIImageView(image: UIImage(systemName: "chevron.right"))
++        private let separator = UIView()
++        private let emptyHint = UILabel()
++        private let picker = UIDatePicker()
++        private var component: TheirTimeMenuComponent?
++        private var applyingValue = false
++
++        override init(frame: CGRect) {
++            super.init(frame: frame)
++            self.addSubview(self.zoneButton)
++            self.zoneButton.addSubview(self.titleLabel)
++            self.zoneButton.addSubview(self.valueLabel)
++            self.zoneButton.addSubview(self.arrow)
++            self.zoneButton.addTarget(self, action: #selector(self.zonePressed), for: .touchUpInside)
++            self.zoneButton.isAccessibilityElement = true
++            self.zoneButton.accessibilityTraits = .button
++            self.titleLabel.font = Font.medium(15.0)
++            self.valueLabel.font = Font.regular(15.0)
++            self.valueLabel.textAlignment = .right
++            self.valueLabel.lineBreakMode = .byTruncatingTail
++            self.arrow.contentMode = .scaleAspectFit
++            for view in [self.titleLabel, self.valueLabel, self.arrow] { view.isUserInteractionEnabled = false }
++            self.addSubview(self.separator)
++            self.addSubview(self.emptyHint)
++            self.emptyHint.font = Font.regular(13.0)
++            self.emptyHint.numberOfLines = 0
++            self.emptyHint.textAlignment = .center
++            self.addSubview(self.picker)
++            self.picker.datePickerMode = .dateAndTime
++            if #available(iOS 13.4, *) { self.picker.preferredDatePickerStyle = .wheels }
++            self.picker.addTarget(self, action: #selector(self.valueChanged), for: .valueChanged)
++        }
++
++        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
++
++        @objc private func zonePressed() { self.component?.chooseTimeZone() }
++
++        @objc private func valueChanged() {
++            if !self.applyingValue { self.component?.valueUpdated(self.picker.date) }
++        }
++
++        func update(component: TheirTimeMenuComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
++            let previous = self.component
++            self.component = component
++            let width = min(availableSize.width - 24.0, 340.0)
++            let hasZone = component.timeZone != nil
++            let primary = component.theme.actionSheet.primaryTextColor
++            let accent = component.theme.actionSheet.controlAccentColor
++            self.titleLabel.text = "Time zone"
++            self.titleLabel.textColor = primary
++            self.valueLabel.text = component.city ?? "Choose"
++            self.valueLabel.textColor = accent
++            self.arrow.tintColor = accent
++            self.zoneButton.accessibilityLabel = "Time zone"
++            self.zoneButton.accessibilityValue = self.valueLabel.text
++            self.separator.backgroundColor = primary.withMultipliedAlpha(0.09)
++            self.emptyHint.text = "Choose a time zone to set their time."
++            self.emptyHint.textColor = primary.withMultipliedAlpha(0.64)
++            self.emptyHint.isHidden = hasZone
++            self.picker.isHidden = !hasZone
++            self.picker.overrideUserInterfaceStyle = component.theme.overallDarkAppearance ? .dark : .light
++            if let zone = component.timeZone {
++                self.applyingValue = true
++                var calendar = Calendar(identifier: .gregorian)
++                calendar.locale = Locale.current
++                calendar.timeZone = zone
++                self.picker.calendar = calendar
++                self.picker.timeZone = zone
++                self.picker.minimumDate = component.minimumDate
++                self.picker.maximumDate = component.maximumDate
++                if previous?.timeZone != zone || abs(self.picker.date.timeIntervalSince(component.value)) > 0.5 {
++                    self.picker.setDate(component.value, animated: false)
++                }
++                self.applyingValue = false
++            }
++            transition.setFrame(view: self.zoneButton, frame: CGRect(x: 0, y: 0, width: width, height: 51))
++            self.titleLabel.frame = CGRect(x: 16, y: 0, width: 96, height: 51)
++            self.valueLabel.frame = CGRect(x: 114, y: 0, width: max(0, width - 146), height: 51)
++            self.arrow.frame = CGRect(x: width - 24, y: 20, width: 8, height: 11)
++            self.separator.frame = CGRect(x: 16, y: 51, width: width - 32, height: UIScreenPixel)
++            transition.setFrame(view: self.emptyHint, frame: CGRect(x: 15, y: 55, width: width - 30, height: 44))
++            let pickerHeight: CGFloat = 216
++            transition.setFrame(view: self.picker, frame: CGRect(x: 0, y: 53, width: width, height: pickerHeight))
++            return CGSize(width: width, height: hasZone ? pickerHeight + 61.0 : 106.0)
++        }
++    }
++
++    func makeView() -> View { return View(frame: .zero) }
++    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
++        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
++    }
++}
+diff --git a/submodules/TelegramUI/Components/Settings/TimezoneSelectionScreen/Sources/TimezoneSelectionScreen.swift b/submodules/TelegramUI/Components/Settings/TimezoneSelectionScreen/Sources/TimezoneSelectionScreen.swift
+index bbd7762a..1d8f503f 100644
+--- a/submodules/TelegramUI/Components/Settings/TimezoneSelectionScreen/Sources/TimezoneSelectionScreen.swift
++++ b/submodules/TelegramUI/Components/Settings/TimezoneSelectionScreen/Sources/TimezoneSelectionScreen.swift
+@@ -11,6 +11,7 @@ import SearchUI
+ public class TimezoneSelectionScreen: ViewController {
+     private let context: AccountContext
+     private let completed: (String) -> Void
++    private let scheduleTimeZoneList: TimeZoneList?
+     
+     private var controllerNode: TimezoneSelectionScreenNode {
+         return self.displayNode as! TimezoneSelectionScreenNode
+@@ -28,9 +29,10 @@ public class TimezoneSelectionScreen: ViewController {
+     
+     private var previousContentOffset: ListViewVisibleContentOffset?
+     
+-    public init(context: AccountContext, completed: @escaping (String) -> Void) {
++    public init(context: AccountContext, scheduleTimeZoneList: TimeZoneList? = nil, completed: @escaping (String) -> Void) {
+         self.context = context
+         self.completed = completed
++        self.scheduleTimeZoneList = scheduleTimeZoneList
+         
+         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
+         
+@@ -91,7 +93,7 @@ public class TimezoneSelectionScreen: ViewController {
+     }
+     
+     override public func loadDisplayNode() {
+-        self.displayNode = TimezoneSelectionScreenNode(context: self.context, presentationData: self.presentationData, navigationBar: self.navigationBar!, requestActivateSearch: { [weak self] in
++        self.displayNode = TimezoneSelectionScreenNode(context: self.context, scheduleTimeZoneList: self.scheduleTimeZoneList, presentationData: self.presentationData, navigationBar: self.navigationBar!, requestActivateSearch: { [weak self] in
+             self?.activateSearch()
+         }, requestDeactivateSearch: { [weak self] in
+             self?.deactivateSearch()
+diff --git a/submodules/TelegramUI/Components/Settings/TimezoneSelectionScreen/Sources/TimezoneSelectionScreenNode.swift b/submodules/TelegramUI/Components/Settings/TimezoneSelectionScreen/Sources/TimezoneSelectionScreenNode.swift
+index 8ae722c3..330dc808 100644
+--- a/submodules/TelegramUI/Components/Settings/TimezoneSelectionScreen/Sources/TimezoneSelectionScreenNode.swift
++++ b/submodules/TelegramUI/Components/Settings/TimezoneSelectionScreen/Sources/TimezoneSelectionScreenNode.swift
+@@ -19,12 +19,16 @@ private struct TimezoneListEntry: Comparable, Identifiable {
+     var id: String
+     var offset: Int
+     var title: String
++    var priority: Int = Int.max
+     
+     var stableId: String {
+         return self.id
+     }
+     
+     static func <(lhs: TimezoneListEntry, rhs: TimezoneListEntry) -> Bool {
++        if lhs.priority != rhs.priority {
++            return lhs.priority < rhs.priority
++        }
+         if lhs.offset != rhs.offset {
+             return lhs.offset < rhs.offset
+         }
+@@ -380,7 +384,7 @@ final class TimezoneSelectionScreenNode: ViewControllerTracingNode {
+     
+     private var listDisposable: Disposable?
+     
+-    init(context: AccountContext, presentationData: PresentationData, navigationBar: NavigationBar, requestActivateSearch: @escaping () -> Void, requestDeactivateSearch: @escaping () -> Void, action: @escaping (String) -> Void, present: @escaping (ViewController, Any?) -> Void, push: @escaping (ViewController) -> Void) {
++    init(context: AccountContext, scheduleTimeZoneList: TimeZoneList? = nil, presentationData: PresentationData, navigationBar: NavigationBar, requestActivateSearch: @escaping () -> Void, requestDeactivateSearch: @escaping () -> Void, action: @escaping (String) -> Void, present: @escaping (ViewController, Any?) -> Void, push: @escaping (ViewController) -> Void) {
+         self.context = context
+         self.action = action
+         self.presentationData = presentationData
+@@ -404,7 +408,7 @@ final class TimezoneSelectionScreenNode: ViewControllerTracingNode {
+         let previousEntriesHolder = Atomic<([TimezoneListEntry], PresentationTheme, PresentationStrings)?>(value: nil)
+         self.listDisposable = (combineLatest(queue: .mainQueue(),
+             self.presentationDataValue.get(),
+-            context.engine.accountData.cachedTimeZoneList()
++            scheduleTimeZoneList.map { Signal<TimeZoneList?, NoError>.single($0) } ?? context.engine.accountData.cachedTimeZoneList()
+         )
+         |> deliverOnMainQueue).start(next: { [weak self] presentationData, timeZoneList in
+             guard let strongSelf = self else {
+@@ -413,13 +417,15 @@ final class TimezoneSelectionScreenNode: ViewControllerTracingNode {
+             
+             strongSelf.timeZoneList = timeZoneList
+             
++            let quickZones = ["local", "America/New_York", "Europe/London", "Europe/Berlin", "Asia/Dubai", "Asia/Tokyo", "America/Los_Angeles", "Asia/Singapore"]
+             var entries: [TimezoneListEntry] = []
+             if let timeZoneList {
+                 for item in timeZoneList.items {
+                     entries.append(TimezoneListEntry(
+                         id: item.id,
+                         offset: Int(item.utcOffset),
+-                        title: item.title
++                        title: item.title,
++                        priority: scheduleTimeZoneList != nil ? (quickZones.firstIndex(of: item.id) ?? Int.max) : Int.max
+                     ))
+                 }
+             }

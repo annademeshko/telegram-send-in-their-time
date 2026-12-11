@@ -1,0 +1,5 @@
+PASS zone choice preserves timestamp: 1797101100
+PASS Their time 09:00 -> My time 16:00
+PASS My time 17:00 -> Their time 10:00
+PASS remote date crosses midnight, local calendar day remains 12 Dec
+PASS DST changes conversion from +7h to +6h
